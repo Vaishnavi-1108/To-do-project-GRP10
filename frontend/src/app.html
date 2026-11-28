@@ -6,11 +6,23 @@
       <strong>Taskfolio</strong>
     </div>
     <div class="account">
-
-        <span class="account-name">{{api.session.user.name}}</span>
-        <button class="theme-toggle" type="button" aria-label="Dark mode" [attr.aria-pressed]="darkMode" (click)="toggleTheme()"><span aria-hidden="true">{{darkMode ? '☀' : '☾'}}</span></button>
-        <button [disabled]="busy" (click)="logout()">Sign out</button>
-
+      <span class="account-name">
+        {{api.session.user.name}}
+        @if (api.session.user.group_name) {
+          <span class="group-pill">{{api.session.user.group_name}}</span>
+        }
+      </span>
+      @if (!admin) {
+        <button class="bell-button" type="button" aria-label="Notifications" [attr.aria-expanded]="notificationsOpen"
+          [title]="unreadCount ? unreadCount + ' unread notifications' : 'Notifications'" (click)="toggleNotifications()">
+          <span aria-hidden="true">🔔</span>
+          @if (unreadCount > 0) {
+            <span class="bell-badge" [attr.aria-label]="unreadCount + ' unread'">{{unreadCount}}</span>
+          }
+        </button>
+      }
+      <button class="theme-toggle" type="button" aria-label="Dark mode" [attr.aria-pressed]="darkMode" (click)="toggleTheme()"><span aria-hidden="true">{{darkMode ? '☀' : '☾'}}</span></button>
+      <button [disabled]="busy" (click)="logout()">Sign out</button>
     </div>
   </div>
 </header>
@@ -43,6 +55,12 @@
         <input id="auth-name" required maxlength="100" name="name" autocomplete="name" [(ngModel)]="name" #fullName="ngModel" [readOnly]="busy"
           [attr.aria-invalid]="(fullName.touched || auth.submitted) && !name.trim()" aria-describedby="name-feedback">
         <small id="name-feedback" class="field-error">@if ((fullName.touched || auth.submitted) && !name.trim()) { Enter your name. }</small>
+      </div>
+      <div class="auth-field">
+        <label for="auth-group">Group Name</label>
+        <input id="auth-group" required maxlength="50" name="group_name" placeholder="e.g. GRP 10" [(ngModel)]="groupName" #groupField="ngModel" [readOnly]="busy"
+          [attr.aria-invalid]="(groupField.touched || auth.submitted) && !groupName.trim()" aria-describedby="group-feedback">
+        <small id="group-feedback" class="field-error">@if ((groupField.touched || auth.submitted) && !groupName.trim()) { Enter your group name (e.g. GRP 10). }</small>
       </div>
     }
     <div class="auth-field">
@@ -79,6 +97,19 @@
     <a [href]="adminPortal ? '/login' : '/admin/login'">{{adminPortal ? 'Back to user sign in' : 'Admin sign in'}}</a>
   </div></div></section>
 } @else {
+  @if (!admin) {
+    <app-user-notifications
+      [open]="notificationsOpen"
+      [notifications]="notifications"
+      [unreadCount]="unreadCount"
+      [loading]="notificationsLoading"
+      [error]="notificationsError"
+      (close)="notificationsOpen = false"
+      (markRead)="markRead($event)"
+      (markAllRead)="markAllRead()">
+    </app-user-notifications>
+  }
+
   <div class="dashboard-heading"><h1>{{admin ? 'Admin dashboard' : 'My tasks'}}</h1>
     @if (!admin && loaded) { <button class="primary" [disabled]="busy" (click)="editing !== undefined && resetForm(); openEditor()">+ Add task</button> }
   </div>
@@ -92,6 +123,16 @@
     <div class="overdue-stat"><dt>Overdue</dt><dd>{{overdue}}</dd></div>
     </dl>
     }
+
+    @if (!admin) {
+      <app-ai-prioritizer
+        [pendingTasks]="pendingTasks"
+        [busy]="busy"
+        (priorityApplied)="onPriorityApplied($event)"
+        (unauthorized)="logout()">
+      </app-ai-prioritizer>
+    }
+
     <div class="workspace" [class.admin]="admin" [class.single-panel]="admin && (!canViewTasks || !canViewUsers)">
     @if (admin) {
       @if (canViewUsers) {
@@ -101,7 +142,7 @@
         <button [disabled]="busy" (click)="reload()">Retry loading users</button>
       } @else {
       @for (u of otherUsers; track u.id) {
-        <article><div><strong>{{u.name}}</strong><p>{{u.email}} · {{u.role}}</p></div>
+        <article><div><strong>{{u.name}}</strong><p>{{u.email}} · {{u.role}} · @if (u.group_name) { <span class="group-pill">{{u.group_name}}</span> } @else { No group }</p></div>
                 <div class="actions"><span class="account-status" [class.active]="u.is_active">{{u.is_active === true ? 'Active' : u.is_active === false ? 'Inactive' : 'Status unavailable'}}</span>
         @if (canViewTasks) { <button [disabled]="busy || tasksUnavailable" (click)="ownerId = u.id; filter = 'all'; query = ''; listHeading.focus()">View tasks</button> }
         @if (fullAdmin) {
@@ -212,6 +253,16 @@
     }
     </section>
 </div>
+
+    @if (fullAdmin) {
+      <app-admin-notifications
+        [groups]="groups"
+        [users]="otherUsers"
+        [sentNotifications]="adminNotifications"
+        (sent)="adminNotifications = $event"
+        (unauthorized)="logout()">
+      </app-admin-notifications>
+    }
   }
 }
 </main>

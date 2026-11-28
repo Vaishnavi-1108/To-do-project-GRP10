@@ -1,7 +1,7 @@
 # Database — PostgreSQL
 
 Owner: Shravan Sunil Kasar (`feature/database`)
-
+ 
 | File | What it does |
 |---|---|
 | `schema.sql` | Creates the tables, indexes, triggers and the admin stats view |

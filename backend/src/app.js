@@ -1,0 +1,76 @@
+import Fastify from 'fastify';
+import staticFiles from '@fastify/static';
+import { fileURLToPath } from 'node:url';
+import cors from '@fastify/cors';
+import jwt from '@fastify/jwt';
+import { pool as defaultPool } from './db.js';
+import authRoutes from './routes/auth.js';
+import taskRoutes from './routes/tasks.js';
+import adminRoutes from './routes/admin.js';
+import notificationRoutes from './routes/notifications.js';
+import aiRoutes from './routes/ai.js';
+
+/**
+ * Builds and configures the Fastify application instance.
+ * Accepts optional dependency overrides for isolated testing.
+ */
+export async function createApp({ db = defaultPool, fetchImpl = fetch, logger = true } = {}) {
+  const app = Fastify({ logger });
+
+  await app.register(cors, { origin: 'http://localhost:4200' });
+  await app.register(jwt, { secret: process.env.JWT_SECRET, sign: { expiresIn: '8h' } });
+
+  // Checks the "Authorization: Bearer <token>" header on protected routes.
+  app.decorate('authenticate', async (request, reply) => {
+    try {
+      await request.jwtVerify();
+    } catch {
+      return reply.code(401).send({ message: 'Please sign in again.' });
+    }
+    const { rows } = await db.query('SELECT role, permissions, is_active FROM users WHERE id = $1', [request.user.id]);
+    if (!rows[0] || !rows[0].is_active) {
+      return reply.code(401).send({ message: 'Your account is inactive. Contact the admin.' });
+    }
+    if (request.user.role !== rows[0].role ||
+        JSON.stringify(request.user.permissions ?? []) !== JSON.stringify(rows[0].permissions)) {
+      return reply.code(401).send({ message: 'Your access changed. Please sign in again.' });
+    }
+  });
+
+  // Only lets admins through (use after authenticate).
+  app.decorate('requireAdmin', async (request, reply) => {
+    if (request.user.role !== 'admin') {
+      return reply.code(403).send({ message: 'Only admins can do this.' });
+    }
+  });
+
+  // Every error goes back as { message: "..." } because the frontend shows error.message.
+  app.setErrorHandler((error, request, reply) => {
+    if (error.validation) return reply.code(400).send({ message: error.message });
+    if (error.code === '23505') return reply.code(409).send({ message: 'This email is already registered.' });
+    request.log.error(error);
+    return reply.code(error.statusCode || 500).send({
+      message: error.statusCode ? error.message : 'Something went wrong on the server.'
+    });
+  });
+
+  app.get('/api/health', async () => ({ status: 'ok' }));
+
+  await app.register(authRoutes, { prefix: '/api/auth', db });
+  await app.register(taskRoutes, { prefix: '/api/tasks', db });
+  await app.register(adminRoutes, { prefix: '/api/admin', db });
+  await app.register(notificationRoutes, { prefix: '/api/notifications', db });
+  await app.register(aiRoutes, { prefix: '/api/ai', db, fetchImpl });
+
+  const production = process.env.NODE_ENV === 'production';
+  if (production) {
+    await app.register(staticFiles, {
+      root: fileURLToPath(new URL('../../frontend/dist/todo/browser/', import.meta.url))
+    });
+    for (const path of ['/login', '/admin/login']) {
+      app.get(path, (_request, reply) => reply.sendFile('index.html'));
+    }
+  }
+
+  return app;
+}
