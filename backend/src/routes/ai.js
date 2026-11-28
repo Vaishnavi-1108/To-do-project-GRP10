@@ -1,6 +1,6 @@
 import { pool as defaultPool } from '../db.js';
 
-const AI_TIMEOUT_MS = 60000;
+const AI_TIMEOUT_MS = 120000;
 const VALID_PRIORITIES = new Map([
   ['high', 'High'],
   ['medium', 'Medium'],
@@ -186,8 +186,9 @@ async function callProvider({ provider, prompt, fetchImpl }) {
       });
 
   const start = performance.now();
-  let response;
+let response;
 
+for (let attempt = 1; attempt <= 3; attempt++) {
   try {
     response = await fetchImpl(url, {
       method: 'POST',
@@ -197,14 +198,26 @@ async function callProvider({ provider, prompt, fetchImpl }) {
     });
   } catch (cause) {
     if (cause?.name === 'TimeoutError' || cause?.name === 'AbortError') {
-      const err = new Error(`${label} request timed out after 20 seconds. Please try again.`);
+      const err = new Error(
+        `${label} request timed out after ${AI_TIMEOUT_MS / 1000} seconds. Please try again.`
+      );
       err.statusCode = 504;
       throw err;
     }
+
     const err = new Error(`Unable to reach ${label}. Please check the connection and try again.`);
     err.statusCode = 502;
     throw err;
   }
+
+  const retryableStatuses = [429, 500, 502, 503, 504];
+
+  if (response.ok || !retryableStatuses.includes(response.status) || attempt === 3) {
+    break;
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+}
 
   const elapsedMs = Math.max(1, Math.round(performance.now() - start));
 
